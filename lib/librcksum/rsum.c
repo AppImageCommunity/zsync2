@@ -25,6 +25,7 @@
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #ifdef WITH_DMALLOC
 # include <dmalloc.h>
@@ -278,6 +279,45 @@ static int check_checksums_on_hash_chain(struct rcksum_state *const z,
     return got_blocks;
 }
 
+/* Moves the window on from x, at least by one byte, to the next place the hash
+ * table has something for, or to end. Most bytes of new data pass only through
+ * here; the checksums are kept in registers, as the compiler may not do that
+ * while they live in the state, which the data could point into. */
+static inline int advance(struct rcksum_state *const z,
+                          const unsigned char *data, int x, size_t end) {
+    const int bs = z->blocksize, shift = z->blockshift;
+    const int pairs = z->seq_matches > 1;
+    const unsigned short mask = z->rsum_a_mask;
+    unsigned short a0 = z->r[0].a, b0 = z->r[0].b;
+    unsigned short a1 = pairs ? z->r[1].a : 0, b1 = pairs ? z->r[1].b : 0;
+
+    for (;;) {
+        unsigned char oc = data[x], nc = data[x + bs];
+        UPDATE_RSUM(a0, b0, oc, nc, shift);
+        if (pairs) {
+            unsigned char Nc = data[x + bs * 2];
+            UPDATE_RSUM(a1, b1, nc, Nc, shift);
+        }
+        x++;
+        if ((size_t) x == end) {
+            break;
+        }
+        {
+            uint32_t hash = mix_rsum(b0, pairs ? b1 : a0 & mask);
+            if (bit_is_set(z, hash) && z->rsum_hash[hash & z->hashmask]) {
+                break;
+            }
+        }
+    }
+    z->r[0].a = a0;
+    z->r[0].b = b0;
+    if (pairs) {
+        z->r[1].a = a1;
+        z->r[1].b = b1;
+    }
+    return x;
+}
+
 /* rcksum_submit_source_data(self, data, datalen, offset)
  * Reads the supplied data (length datalen) and identifies any contained blocks
  * of data that can be used to make up the target file.
@@ -359,10 +399,9 @@ int rcksum_submit_source_data(struct rcksum_state *const z, unsigned char *data,
 
                 /* Do a hash table lookup - first in the bithash (fast negative
                  * check) and then in the rsum hash */
-                unsigned hash = z->r[0].b;
-                hash ^= ((z->seq_matches > 1) ? z->r[1].b
-                        : z->r[0].a & z->rsum_a_mask) << BITHASHBITS;
-                if ((z->bithash[(hash & z->bithashmask) >> 3] & (1 << (hash & 7))) != 0
+                uint32_t hash = mix_rsum(z->r[0].b, (z->seq_matches > 1)
+                        ? z->r[1].b : z->r[0].a & z->rsum_a_mask);
+                if (bit_is_set(z, hash)
                     && (e = z->rsum_hash[hash & z->hashmask]) != NULL) {
 
                     /* Okay, we have a hash hit. Follow the hash chain and
@@ -401,17 +440,8 @@ int rcksum_submit_source_data(struct rcksum_state *const z, unsigned char *data,
             }
         }
 
-        /* Else - advance the window by 1 byte - update the rolling checksum
-         * and our offset in the buffer */
-        {
-            unsigned char Nc = data[x + bs * 2];
-            unsigned char nc = data[x + bs];
-            unsigned char oc = data[x];
-            UPDATE_RSUM(z->r[0].a, z->r[0].b, oc, nc, z->blockshift);
-            if (z->seq_matches > 1)
-                UPDATE_RSUM(z->r[1].a, z->r[1].b, nc, Nc, z->blockshift);
-        }
-        x++;
+        /* Else - advance the window until it may match again */
+        x = advance(z, data, x, len - z->context);
     }
 }
 
@@ -425,6 +455,23 @@ int rcksum_submit_source_file(struct rcksum_state *z, FILE * f, int progress) {
     int got_blocks = 0;
     off_t in = 0;
     int in_mb = 0;
+
+    /* A plain file can be read at any place, so by several at once; what comes
+     * out of a decompressor can only be read in turn. */
+    {
+        struct stat st;
+        int fd = fileno(f);
+        if (z->threads > 1 && fd >= 0 && fstat(fd, &st) == 0
+            && S_ISREG(st.st_mode) && ftello(f) == 0 && st.st_size > 0) {
+            got_blocks = rcksum_submit_source_parallel(z, fd, st.st_size,
+                                                       z->threads);
+            if (got_blocks < 0) {
+                fprintf(stderr, "the file could not be looked through\n");
+                exit(1);
+            }
+            return got_blocks;
+        }
+    }
 
     /* Allocate buffer of 16 blocks */
     register int bufsize = z->blocksize * 16;

@@ -64,7 +64,7 @@ struct rcksum_state {
 
     /* And a 1-bit per rsum value table to allow fast negative lookups for hash
      * values that don't occur in the target file. */
-    unsigned int bithashmask;
+    int bitshift;               /* from a hash to its bit */
     unsigned char *bithash;
 
     /* Current state and stats for data collected by algorithm */
@@ -75,12 +75,17 @@ struct rcksum_state {
         int hashhit, weakhit, stronghit, checksummed;
     } stats;
 
+    int threads;                /* for looking through a plain file */
+
     /* Temp file for output */
     char *filename;
     int fd;
 };
 
-#define BITHASHBITS 3
+#include <stdint.h>
+
+/* Bits of the bit table for each chain of the hash table. */
+#define BITHASHBITS 4
 
 /* rcksum_state methods */
 
@@ -97,15 +102,26 @@ zs_blockid next_known_block(struct rcksum_state *rs, zs_blockid x);
 struct hash_entry *calc_hash_entry(void *data, size_t len);
 
 /* Hash the checksum values for the given hash entry and return the hash value */
-static inline unsigned calc_rhash(const struct rcksum_state *const z,
+static inline uint32_t mix_rsum(uint16_t first, uint16_t second) {
+    /* All bits of both take part, or the bit table of a large file fills up
+     * and lets most of the windows through. */
+    uint32_t h = (first | (uint32_t) second << 16) * 2654435761u;
+    return h ^ h >> 15;
+}
+
+static inline uint32_t calc_rhash(const struct rcksum_state *const z,
                                   const struct hash_entry *const e) {
-    unsigned h = e[0].r.b;
+    return mix_rsum(e[0].r.b, (z->seq_matches > 1) ? e[1].r.b
+                    : e[0].r.a & z->rsum_a_mask);
+}
 
-    h ^= ((z->seq_matches > 1) ? e[1].r.b
-        : e[0].r.a & z->rsum_a_mask) << BITHASHBITS;
-
-    return h;
+/* The bit of a hash is taken from its upper end, the chain from its lower. */
+static inline int bit_is_set(const struct rcksum_state *const z, uint32_t h) {
+    uint32_t bit = h >> z->bitshift;
+    return z->bithash[bit >> 3] & (1 << (bit & 7));
 }
 
 int build_hash(struct rcksum_state *z);
+int rcksum_submit_source_parallel(struct rcksum_state *z, int fd, off_t size,
+                                  int threads);
 void remove_block_from_hash(struct rcksum_state *z, zs_blockid id);

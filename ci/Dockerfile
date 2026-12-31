@@ -11,6 +11,10 @@ ENV ARCH=${ARCH} DOCKER_ARCH=${DOCKER_ARCH} CMAKE_ARCH=${CMAKE_ARCH}
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# bullseye is past its end of life and the security mirrors no longer serve the
+# packages their index lists; the archive still does
+RUN sed -i -E 's#(deb|security)\.debian\.org/debian-security#archive.debian.org/debian-security#g' /etc/apt/sources.list
+
 RUN apt-get update && \
     apt-get install -y \
         gcc g++ make libxpm-dev git libcurl4-openssl-dev libssl-dev wget zlib1g-dev libc6-dev bsdmainutils pkgconf libgcrypt20-dev ca-certificates file libglib2.0-0

@@ -67,6 +67,10 @@ struct rcksum_state *rcksum_init(zs_blockid nblocks, size_t blocksize,
 
     /* Initialise to 0 various state & stats */
     rs->gotblocks = 0;
+    {
+        long processors = sysconf(_SC_NPROCESSORS_ONLN);
+        rs->threads = processors > 1 ? (int) processors : 1;
+    }
     memset(&(rs->stats), 0, sizeof(rs->stats));
     rs->ranges = NULL;
     rs->numranges = 0;
@@ -106,6 +110,10 @@ struct rcksum_state *rcksum_init(zs_blockid nblocks, size_t blocksize,
     free(rs->filename);
     free(rs);
     return NULL;
+}
+
+void rcksum_set_threads(struct rcksum_state *rs, int threads) {
+    rs->threads = threads;
 }
 
 /* rcksum_filename(self)
