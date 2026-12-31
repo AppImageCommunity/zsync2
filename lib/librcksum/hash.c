@@ -75,8 +75,8 @@ int build_hash(struct rcksum_state *z) {
         return 0;
 
     /* Allocate bit-table based on rsum */
-    z->bithashmask = (2 << (i + BITHASHBITS)) - 1;
-    z->bithash = calloc(z->bithashmask + 1, 1);
+    z->bitshift = 32 - (i + 1 + BITHASHBITS);
+    z->bithash = calloc((size_t) 1 << (32 - z->bitshift - 3), 1);
     if (!z->bithash) {
         free(z->rsum_hash);
         z->rsum_hash = NULL;
@@ -94,12 +94,12 @@ int build_hash(struct rcksum_state *z) {
         struct hash_entry *e = z->blockhashes + (--id);
 
         /* Prepend to linked list for this hash entry */
-        unsigned h = calc_rhash(z, e);
+        uint32_t h = calc_rhash(z, e);
         e->next = z->rsum_hash[h & z->hashmask];
         z->rsum_hash[h & z->hashmask] = e;
 
         /* And set relevant bit in the bithash to 1 */
-        z->bithash[(h & z->bithashmask) >> 3] |= 1 << (h & 7);
+        z->bithash[(h >> z->bitshift) >> 3] |= 1 << ((h >> z->bitshift) & 7);
     }
     return 1;
 }

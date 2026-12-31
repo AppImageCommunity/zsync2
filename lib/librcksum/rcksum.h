@@ -45,6 +45,9 @@ int rcksum_submit_blocks(struct rcksum_state* z, const unsigned char* data, zs_b
 int rcksum_submit_source_data(struct rcksum_state* z, unsigned char* data, size_t len, off_t offset);
 int rcksum_submit_source_file(struct rcksum_state* z, FILE* f, int progress);
 
+/* The number of processors rcksum_submit_source_file uses on a plain file. */
+void rcksum_set_threads(struct rcksum_state* z, int threads);
+
 /* This reads back in data which is already known. */
 int rcksum_read_known_data(struct rcksum_state* z, unsigned char* buf, off_t offset, size_t len);
 
