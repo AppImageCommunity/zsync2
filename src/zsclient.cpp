@@ -53,6 +53,9 @@ namespace zsync2 {
         enum State {INITIALIZED=0, RUNNING, VERIFYING, DONE};
         State state;
 
+        // whether the new file is in place and on the disk
+        bool finished;
+
         long long localUsed;
         long long httpDown;
 
@@ -74,7 +77,7 @@ namespace zsync2 {
             const bool overwrite
         ) : pathOrUrlToZSyncFile(std::move(pathOrUrlToZSyncFile)), zsHandle(nullptr), state(INITIALIZED),
                                  localUsed(0), httpDown(0), remoteFileSizeCache(-1),
-                                 zSyncFileStoredLocallyAlready(false), rangesOptimizationThreshold(0) {
+                                 zSyncFileStoredLocallyAlready(false), rangesOptimizationThreshold(0), finished(false) {
             // if the local file should be overwritten, we'll instruct
             if (overwrite) {
                 this->pathToLocalFile = pathToLocalFile;
@@ -107,16 +110,23 @@ namespace zsync2 {
         }
 
         double calculateProgress() {
+            // callers take 1 for "done", therefore it is kept for a file that cannot get lost any more
+            static const double almostFinished = 0.99;
+
+            if (finished)
+                return 1;
+
+            if (state == VERIFYING)
+                return almostFinished;
+
             if(zsHandle == nullptr)
                 return 0;
 
-            if (state >= VERIFYING)
-                return 1;
-
-            long long zgot, ztot;
+            // left as they are once the download is complete
+            long long zgot = 0, ztot = 1;
 
             zsync_progress(zsHandle, &zgot, &ztot);
-            return (double) zgot / (double) ztot;
+            return std::min((double) zgot / (double) ztot, almostFinished);
         };
 
         bool setMtime(time_t mtime) {
@@ -134,6 +144,28 @@ namespace zsync2 {
 
             if (utime(pathToLocalFile.c_str(), &u) != 0) {
                 issueStatusMessage("failed to call utime()");
+                return false;
+            }
+
+            return true;
+        }
+
+        // waits until a file or the entries of a directory are on the disk
+        bool syncToDisk(const std::string& path, bool isDirectory = false) {
+            int fd = open(path.c_str(), O_RDONLY);
+            int error = 0;
+
+            if (fd < 0) {
+                error = errno;
+            } else {
+                // some file systems have nothing to sync for a directory, and say so with EINVAL
+                if (fsync(fd) != 0 && !(isDirectory && errno == EINVAL))
+                    error = errno;
+                close(fd);
+            }
+
+            if (error != 0) {
+                issueStatusMessage("Failed to sync " + path + " to the disk: " + strerror(error));
                 return false;
             }
 
@@ -914,6 +946,15 @@ namespace zsync2 {
             tempFilePath = zsync_end(zsHandle);
             zsHandle = nullptr;
 
+            // the contents must be on the disk before the file gets its name, otherwise a power cut could leave a file
+            // of the right name without its data
+            issueStatusMessage("Syncing new file to disk");
+            if (!syncToDisk(tempFilePath)) {
+                issueStatusMessage("completed download left in " + tempFilePath);
+                state = DONE;
+                return false;
+            }
+
             // step 5: replace original file by completed .part file
             if (!pathToLocalFile.empty()) {
                 bool ok = true;
@@ -957,6 +998,14 @@ namespace zsync2 {
                         // success, setting mtime
                         if (mtime != -1)
                             setMtime(mtime);
+
+                        // now the new name, and the permissions and time set above
+                        if (!syncToDisk(pathToLocalFile) ||
+                            !syncToDisk(pathToLocalFile.substr(0, pathToLocalFile.find_last_of('/') + 1), true)) {
+                            state = DONE;
+                            return false;
+                        }
+                        finished = true;
                     } else {
                         int error = errno;
                         std::ostringstream ss;
