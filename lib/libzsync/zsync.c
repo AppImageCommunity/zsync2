@@ -123,7 +123,7 @@ off_t zsync_filelen(struct zsync_state *zs) {
 
 static int zsync_read_blocksums(struct zsync_state *zs, FILE * f,
                                 int rsum_bytes, int checksum_bytes,
-                                int seq_matches);
+                                int seq_matches, int target_fd);
 static int zsync_recompress(struct zsync_state *zs);
 static time_t parse_822(const char* ts);
 
@@ -144,7 +144,7 @@ static char **append_ptrlist(int *n, char **p, char *a) {
 }
 
 /* Constructor */
-struct zsync_state* zsync_begin(FILE * f, int headersOnly, const char* target_dir) {
+struct zsync_state* zsync_begin(FILE * f, int headersOnly, const char* target_dir, int target_fd) {
     /* Defaults for the checksum bytes and sequential matches properties of the
      * rcksum_state. These are the defaults from versions of zsync before these
      * were variable. */
@@ -315,12 +315,19 @@ struct zsync_state* zsync_begin(FILE * f, int headersOnly, const char* target_di
         return NULL;
     }
 
+    if (target_fd != -1 && zs->gzopts) {
+        /* gzip writes a file of its own, not the one given. */
+        fprintf(stderr, "a file to be compressed again cannot be built here\n");
+        free(zs);
+        return NULL;
+    }
+
     if (target_dir != NULL)
         zs->target_dir = strdup(target_dir);
     else
         zs->target_dir = NULL;
 
-    if (headersOnly == 0 && zsync_read_blocksums(zs, f, rsum_bytes, checksum_bytes, seq_matches) != 0) {
+    if (headersOnly == 0 && zsync_read_blocksums(zs, f, rsum_bytes, checksum_bytes, seq_matches, target_fd) != 0) {
         free(zs);
         return NULL;
     }
@@ -340,10 +347,16 @@ static char *zsync_cur_filename(struct zsync_state *zs);
  * passed through to the rcksum_state. */
 static int zsync_read_blocksums(struct zsync_state *zs, FILE * f,
                                 int rsum_bytes, int checksum_bytes,
-                                int seq_matches) {
+                                int seq_matches, int target_fd) {
+    if (target_fd != -1 && (target_fd = dup(target_fd)) == -1) {
+        perror("dup");
+        return -1;
+    }
+
     /* Make the rcksum_state first */
     if (!(zs->rs = rcksum_init(zs->blocks, zs->blocksize, rsum_bytes,
-                               checksum_bytes, seq_matches, zs->target_dir))) {
+                               checksum_bytes, seq_matches, zs->target_dir,
+                               target_fd))) {
         return -1;
     }
 
@@ -532,7 +545,8 @@ int zsync_submit_source_file(struct zsync_state *zs, FILE * f, int progress) {
 }
 
 char *zsync_cur_filename(struct zsync_state *zs) {
-    if (!zs->cur_filename)
+    /* A file that was given has no name, also when rs is gone. */
+    if (!zs->cur_filename && zs->rs)
         zs->cur_filename = rcksum_filename(zs->rs);
 
     return zs->cur_filename;

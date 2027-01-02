@@ -38,10 +38,14 @@
 struct rcksum_state *rcksum_init(zs_blockid nblocks, size_t blocksize,
                                  int rsum_bytes, int checksum_bytes,
                                  int require_consecutive_matches,
-                                 char* directory) {
+                                 char* directory, int fd) {
     /* Allocate memory for the object */
     struct rcksum_state *rs = malloc(sizeof(struct rcksum_state));
-    if (rs == NULL) return NULL;
+    if (rs == NULL) {
+        if (fd != -1)
+            close(fd);
+        return NULL;
+    }
 
     /* Enter supplied properties. */
     rs->blocksize = blocksize;
@@ -56,7 +60,9 @@ struct rcksum_state *rcksum_init(zs_blockid nblocks, size_t blocksize,
 
     /* Temporary file to hold the target file as we get blocks for it */
     static const char template[] = "rcksum-XXXXXX";
-    if (directory != NULL) {strdup("rcksum-XXXXXX");
+    if (fd != -1) {
+        rs->filename = NULL;
+    } else if (directory != NULL) {strdup("rcksum-XXXXXX");
         rs->filename = (char*) calloc(strlen(directory) + strlen(template) + 2, sizeof(char));
         strcat(rs->filename, directory);
         strcat(rs->filename, "/");
@@ -77,10 +83,10 @@ struct rcksum_state *rcksum_init(zs_blockid nblocks, size_t blocksize,
     rs->rsum_hash = NULL;
     rs->bithash = NULL;
 
-    if (!(rs->blocksize & (rs->blocksize - 1)) && rs->filename != NULL
+    if (!(rs->blocksize & (rs->blocksize - 1)) && (fd != -1 || rs->filename != NULL)
             && rs->blocks) {
         /* Create temporary file */
-        rs->fd = mkstemp(rs->filename);
+        rs->fd = fd != -1 ? fd : mkstemp(rs->filename);
         if (rs->fd == -1) {
             perror("open");
         }
@@ -103,6 +109,8 @@ struct rcksum_state *rcksum_init(zs_blockid nblocks, size_t blocksize,
             /* All below is error handling */
         }
     }
+    if (fd != -1)
+        close(fd);
     free(rs->filename);
     free(rs);
     return NULL;

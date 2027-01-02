@@ -29,7 +29,10 @@ struct rsum {
 
 #define CHECKSUM_SIZE 16
 
-struct rcksum_state* rcksum_init(zs_blockid nblocks, size_t blocksize, int rsum_butes, int checksum_bytes, int require_consecutive_matches, char* directory);
+/* fd is the file to fill, open for reading and writing and owned by the state
+ * from then on even if this fails; rcksum_filename is then NULL. With -1 a
+ * temporary file is made in the directory. */
+struct rcksum_state* rcksum_init(zs_blockid nblocks, size_t blocksize, int rsum_butes, int checksum_bytes, int require_consecutive_matches, char* directory, int fd);
 void rcksum_end(struct rcksum_state* z);
 
 /* These transfer out the filename and handle of the file backing the data retrieved.

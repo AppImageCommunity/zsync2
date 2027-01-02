@@ -58,6 +58,9 @@ namespace zsync2 {
 
         std::string cwd;
 
+        // file to fill, -1 to make one
+        int targetFile;
+
         long long remoteFileSizeCache;
 
         unsigned long rangesOptimizationThreshold;
@@ -74,7 +77,7 @@ namespace zsync2 {
             const bool overwrite
         ) : pathOrUrlToZSyncFile(std::move(pathOrUrlToZSyncFile)), zsHandle(nullptr), state(INITIALIZED),
                                  localUsed(0), httpDown(0), remoteFileSizeCache(-1),
-                                 zSyncFileStoredLocallyAlready(false), rangesOptimizationThreshold(0) {
+                                 zSyncFileStoredLocallyAlready(false), rangesOptimizationThreshold(0), targetFile(-1) {
             // if the local file should be overwritten, we'll instruct
             if (overwrite) {
                 this->pathToLocalFile = pathToLocalFile;
@@ -353,7 +356,7 @@ namespace zsync2 {
                 f = fmemopen(buffer.data(), buffer.size(), "r");
             }
 
-            if ((zs = zsync_begin(f, (headersOnly ? 1 : 0), (cwd.empty() ? nullptr : cwd.c_str()))) == nullptr) {
+            if ((zs = zsync_begin(f, (headersOnly ? 1 : 0), (cwd.empty() ? nullptr : cwd.c_str()), targetFile)) == nullptr) {
                 issueStatusMessage("Failed to parse .zsync file!");
                 return nullptr;
             }
@@ -845,7 +848,7 @@ namespace zsync2 {
 
             {
                 /**** step 2: read in available data from seed files and fill in existing data into target file ****/
-                if (isfile(pathToLocalFile)) {
+                if (targetFile == -1 && isfile(pathToLocalFile)) {
                     issueStatusMessage(pathToLocalFile + " found, using as seed file");
                     seedFiles.insert(pathToLocalFile);
                 }
@@ -853,7 +856,7 @@ namespace zsync2 {
                 // if the temporary file exists, it's likely left over from a previous attempt that got interrupted
                 // due to how zsync works, one can't just "resume" from this file like a normal HTTP client would do (also,
                 // the server file might have changed in the meantime), but one can certainly make use of it as a seed file
-                if (isfile(tempFilePath)) {
+                if (targetFile == -1 && isfile(tempFilePath)) {
                     issueStatusMessage(tempFilePath + " found, using as seed file");
                     seedFiles.insert(tempFilePath);
                 }
@@ -887,10 +890,12 @@ namespace zsync2 {
             // in-progress run (which should be a superset of the old .part - unless
             // the content changed, in which case it still contains anything relevant
             // from the old .part).
-            issueStatusMessage("Renaming temp file");
-            if (zsync_rename_file(zsHandle, tempFilePath.c_str()) != 0) {
-                state = DONE;
-                return false;
+            if (targetFile == -1) {
+                issueStatusMessage("Renaming temp file");
+                if (zsync_rename_file(zsHandle, tempFilePath.c_str()) != 0) {
+                    state = DONE;
+                    return false;
+                }
             }
 
             // step 3: fetch remaining blocks via the URLs from the .zsync
@@ -911,11 +916,16 @@ namespace zsync2 {
             // down the zsync_state as we are done on the file transfer. Getting the
             // current name of the file at the same time.
             auto mtime = zsync_mtime(zsHandle);
-            tempFilePath = zsync_end(zsHandle);
+            char *finishedPath = zsync_end(zsHandle);
             zsHandle = nullptr;
+            if (targetFile == -1) {
+                tempFilePath = finishedPath;
+            }
 
             // step 5: replace original file by completed .part file
-            if (!pathToLocalFile.empty()) {
+            if (targetFile != -1) {
+                // whoever gave the file puts it in place
+            } else if (!pathToLocalFile.empty()) {
                 bool ok = true;
                 std::string oldFileBackup = pathToLocalFile + ".zs-old";
 
@@ -1132,6 +1142,14 @@ namespace zsync2 {
 
     bool ZSyncClient::setCwd(const std::string& path) {
         return d->setCwd(path);
+    }
+
+    bool ZSyncClient::setTargetFile(int fd) {
+        if (d->state > d->INITIALIZED)
+            return false;
+
+        d->targetFile = fd;
+        return true;
     }
 
     bool ZSyncClient::remoteFileSize(long long& fileSize) {

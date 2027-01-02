@@ -16,8 +16,10 @@
 struct zsync_state;
 
 /* zsync_begin - load a zsync file and return data structure to use for the rest of the process.
+ * target_fd is the file to fill, open for reading and writing, which has no name then
+ * (zsync_end returns NULL); a copy of it is used. With -1 a file is made in target_dir.
  */
-struct zsync_state* zsync_begin(FILE* cf, int headersOnly, const char* target_dir);
+struct zsync_state* zsync_begin(FILE* cf, int headersOnly, const char* target_dir, int target_fd);
 
 /* zsync_hint_decompress - if it returns non-zero, this suggests that 
  *  compressed seed files should be decompressed */

@@ -52,6 +52,14 @@ namespace zsync2 {
         // can be set only right after initialization
         bool setCwd(const std::string& path);
 
+        // fill this empty file, open for reading and writing, instead of making one and putting it in place
+        // this way, a program without the permission to change a directory can build a file there which another one
+        // with that permission has made, and nothing has to be copied afterwards
+        // only the seed files added are read then, and nothing is renamed; the descriptor remains the caller's
+        // files to be compressed again (see Recompress in the .zsync file) cannot be built this way
+        // can be set only right after initialization, returns false afterwards
+        bool setTargetFile(int fd);
+
         // set fileSize to size of remote file in bytes
         // returns true if the value is available (i.e., the update has started and the value can be read from the
         // .zsync file), false otherwise
