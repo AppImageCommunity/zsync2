@@ -16,9 +16,11 @@ namespace zsync2 {
 
     public:
         // synchronizes a local file with a remote one based on the information in a zsync file given by URL
+        // when it returns true, the new file is on the disk
         bool run();
 
         // returns progress (double between 0 and 1) that can be used to display progress bars etc.
+        // it is 1 only once the new file is in place and on the disk
         double progress();
 
         // fetch next available status message from the application

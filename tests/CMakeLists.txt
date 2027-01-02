@@ -12,3 +12,7 @@ gtest_discover_tests(test_zsutil)
 add_executable(test_zshash test_zshash.cpp)
 target_link_libraries(test_zshash PRIVATE libzsync2 GTest::gtest cpr)
 gtest_discover_tests(test_zshash)
+
+add_executable(test_zsclient_sync test_zsclient_sync.cpp)
+target_link_libraries(test_zsclient_sync PRIVATE libzsync2 GTest::gtest cpr)
+gtest_discover_tests(test_zsclient_sync)
